@@ -1,0 +1,279 @@
+{
+  "name": "LendLoop - Overdue Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "b2000001-0000-4000-8000-000000000001",
+      "name": "Daily Schedule (09:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        180,
+        200
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "b2000001-0000-4000-8000-000000000002",
+      "name": "Manual Test Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        180,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const convexHttpBaseUrl = 'https://YOUR-DEPLOYMENT.convex.site';\nconst payload = {\n  action: 'list_overdue',\n  issuedAt: new Date().toISOString()\n};\nreturn [{\n  json: {\n    convexHttpBaseUrl,\n    rawBody: JSON.stringify(payload)\n  }\n}];"
+      },
+      "id": "b2000001-0000-4000-8000-000000000003",
+      "name": "Config & Sign Request Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "binaryData": false,
+        "type": "SHA256",
+        "value": "={{ $json.rawBody }}",
+        "dataPropertyName": "signature",
+        "encoding": "hex"
+      },
+      "id": "b2000001-0000-4000-8000-000000000004",
+      "name": "Sign Fetch Request (HMAC)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        660,
+        280
+      ],
+      "credentials": {
+        "crypto": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "LendLoop HMAC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config & Sign Request Body').first().json.convexHttpBaseUrl.replace(/\\/$/, '') + '/api/n8n/overdue-loans' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "=sha256={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $('Config & Sign Request Body').item.json.rawBody }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "b2000001-0000-4000-8000-000000000005",
+      "name": "Fetch Overdue Loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        280
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $json;\nconst loans = Array.isArray(res.loans) ? res.loans : [];\nif (loans.length === 0) {\n  return [];\n}\nconst baseUrl = $('Config & Sign Request Body').first().json.convexHttpBaseUrl;\nconst asOfDate = String(res.asOfDate || new Date().toISOString().slice(0, 10));\n\nreturn loans.map((loan) => {\n  const idempotencyKey = `overdue:${loan.loanId}:${asOfDate}`;\n  const reminderMessage = `Hi ${loan.borrowerName}, \"${loan.toolName}\" was due on ${loan.endDate} (${loan.daysOverdue} day(s) overdue). Please coordinate returning it on LendLoop.`;\n  const logEntry = {\n    channel: 'mock-log',\n    loanId: loan.loanId,\n    borrowerMasked: loan.borrowerEmail ? String(loan.borrowerEmail).replace(/(^.).*(@.*$)/, '$1***$2') : 'none',\n    daysOverdue: loan.daysOverdue,\n    idempotencyKey,\n    message: reminderMessage,\n    sentAt: new Date().toISOString()\n  };\n  console.log('[LendLoop Overdue Reminder]', JSON.stringify(logEntry));\n\n  const writebackPayload = {\n    issuedAt: new Date().toISOString(),\n    loanId: loan.loanId,\n    idempotencyKey,\n    channel: 'mock-log',\n    sentAt: logEntry.sentAt\n  };\n\n  return {\n    json: {\n      convexHttpBaseUrl: baseUrl,\n      idempotencyKey,\n      loanId: loan.loanId,\n      rawBody: JSON.stringify(writebackPayload),\n      logEntry\n    }\n  };\n});"
+      },
+      "id": "b2000001-0000-4000-8000-000000000006",
+      "name": "Send Reminders (Mock Log)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        280
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "binaryData": false,
+        "type": "SHA256",
+        "value": "={{ $json.rawBody }}",
+        "dataPropertyName": "signature",
+        "encoding": "hex"
+      },
+      "id": "b2000001-0000-4000-8000-000000000007",
+      "name": "Sign Write-Back (HMAC)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        280
+      ],
+      "credentials": {
+        "crypto": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "LendLoop HMAC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Send Reminders (Mock Log)').item.json.convexHttpBaseUrl.replace(/\\/$/, '') + '/api/n8n/reminders' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "=sha256={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $('Send Reminders (Mock Log)').item.json.rawBody }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "b2000001-0000-4000-8000-000000000008",
+      "name": "Record Reminder in Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1620,
+        280
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Daily Schedule (09:00)": {
+      "main": [
+        [
+          {
+            "node": "Config & Sign Request Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config & Sign Request Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config & Sign Request Body": {
+      "main": [
+        [
+          {
+            "node": "Sign Fetch Request (HMAC)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Fetch Request (HMAC)": {
+      "main": [
+        [
+          {
+            "node": "Fetch Overdue Loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Overdue Loans": {
+      "main": [
+        [
+          {
+            "node": "Send Reminders (Mock Log)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reminders (Mock Log)": {
+      "main": [
+        [
+          {
+            "node": "Sign Write-Back (HMAC)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Write-Back (HMAC)": {
+      "main": [
+        [
+          {
+            "node": "Record Reminder in Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "pinData": {},
+  "tags": [
+    {
+      "name": "lendloop"
+    }
+  ]
+}

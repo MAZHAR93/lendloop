@@ -1,0 +1,339 @@
+{
+  "name": "LendLoop - Request Notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request-event",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000001",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        300
+      ],
+      "webhookId": "lendloop-request-event"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-base-url",
+              "name": "convexHttpBaseUrl",
+              "value": "https://YOUR-DEPLOYMENT.convex.site",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "a1000001-0000-4000-8000-000000000002",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "binaryData": true,
+        "binaryPropertyName": "data",
+        "type": "SHA256",
+        "dataPropertyName": "expectedSignature",
+        "encoding": "hex"
+      },
+      "id": "a1000001-0000-4000-8000-000000000003",
+      "name": "Compute HMAC (Raw Body)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        640,
+        300
+      ],
+      "credentials": {
+        "crypto": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "LendLoop HMAC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Constant-time comparison + replay window check (no Node crypto require needed; works on n8n Cloud)\nconst webhookItem = $('Webhook').first().json;\nconst headers = webhookItem.headers || {};\nconst body = webhookItem.body || {};\nconst expectedHex = String($json.expectedSignature || '').trim().toLowerCase();\n\nfunction getHeader(name) {\n  const target = name.toLowerCase();\n  for (const [k, v] of Object.entries(headers)) {\n    if (k.toLowerCase() === target) return String(v || '');\n  }\n  return '';\n}\n\nfunction timingSafeEqualHex(a, b) {\n  if (a.length !== b.length || a.length !== 64) return false;\n  if (!/^[0-9a-f]{64}$/.test(a) || !/^[0-9a-f]{64}$/.test(b)) return false;\n  let diff = 0;\n  for (let i = 0; i < a.length; i += 1) {\n    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  }\n  return diff === 0;\n}\n\nconst rawSig = getHeader('x-lendloop-signature').trim().toLowerCase();\nconst providedHex = rawSig.startsWith('sha256=') ? rawSig.slice(7) : rawSig;\nconst signatureValid = timingSafeEqualHex(providedHex, expectedHex);\n\nconst occurredMs = Date.parse(String(body.occurredAt || ''));\nconst maxSkewMs = 5 * 60 * 1000;\nconst fresh = !Number.isNaN(occurredMs) && Math.abs(Date.now() - occurredMs) <= maxSkewMs;\n\nconst authorized = signatureValid && fresh;\n\n// Return ONLY minimized fields — drop raw headers and computed signature\nreturn [{\n  json: {\n    authorized,\n    reason: !signatureValid ? 'invalid_signature' : (!fresh ? 'stale_timestamp' : 'ok'),\n    convexHttpBaseUrl: $('Config').first().json.convexHttpBaseUrl,\n    eventId: String(body.eventId || ''),\n    eventType: String(body.eventType || ''),\n    requestId: body.requestId ? String(body.requestId) : null,\n    loanId: body.loanId ? String(body.loanId) : null,\n    toolName: String(body.toolName || 'Tool'),\n    category: String(body.category || 'other'),\n    startDate: String(body.startDate || ''),\n    endDate: String(body.endDate || ''),\n    status: String(body.status || ''),\n    recipientRole: String(body.recipient?.role || 'borrower'),\n    recipientName: String(body.recipient?.name || 'Neighbor'),\n    recipientEmail: String(body.recipient?.email || '')\n  }\n}];"
+      },
+      "id": "a1000001-0000-4000-8000-000000000004",
+      "name": "Verify Signature & Freshness",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "sig-valid-check",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1000001-0000-4000-8000-000000000005",
+      "name": "Signature Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'Unauthorized webhook request' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000006",
+      "name": "Respond 401 Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mock notification logger — replace this single node with Gmail/Resend/Slack/Discord for live delivery.\nconst ev = $json;\nconst messages = {\n  request_created: `New borrow request for \"${ev.toolName}\" (${ev.startDate} to ${ev.endDate}).`,\n  request_approved: `Your borrow request for \"${ev.toolName}\" (${ev.startDate} to ${ev.endDate}) was approved!`,\n  request_declined: `Your borrow request for \"${ev.toolName}\" (${ev.startDate} to ${ev.endDate}) was declined.`,\n  loan_returned: `\"${ev.toolName}\" has been marked as returned. Thanks for using LendLoop!`\n};\n\nconst message = messages[ev.eventType] || `LendLoop update for \"${ev.toolName}\": ${ev.status}`;\nconst notificationLog = {\n  channel: 'mock-log',\n  eventId: ev.eventId,\n  eventType: ev.eventType,\n  recipientRole: ev.recipientRole,\n  recipientName: ev.recipientName,\n  recipientMasked: ev.recipientEmail ? ev.recipientEmail.replace(/(^.).*(@.*$)/, '$1***$2') : 'none',\n  message,\n  loggedAt: new Date().toISOString()\n};\nconsole.log('[LendLoop Notification]', JSON.stringify(notificationLog));\n\nconst callbackPayload = {\n  issuedAt: new Date().toISOString(),\n  idempotencyKey: `callback:${ev.eventId}`,\n  eventType: ev.eventType,\n  requestId: ev.requestId,\n  loanId: ev.loanId,\n  channel: 'mock-log',\n  status: 'sent'\n};\n\nreturn [{\n  json: {\n    convexHttpBaseUrl: ev.convexHttpBaseUrl,\n    idempotencyKey: callbackPayload.idempotencyKey,\n    rawBody: JSON.stringify(callbackPayload),\n    notificationLog\n  }\n}];"
+      },
+      "id": "a1000001-0000-4000-8000-000000000007",
+      "name": "Send Notification (Mock Log)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "binaryData": false,
+        "type": "SHA256",
+        "value": "={{ $json.rawBody }}",
+        "dataPropertyName": "signature",
+        "encoding": "hex"
+      },
+      "id": "a1000001-0000-4000-8000-000000000008",
+      "name": "Sign Callback (HMAC)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        200
+      ],
+      "credentials": {
+        "crypto": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "LendLoop HMAC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Send Notification (Mock Log)').item.json.convexHttpBaseUrl.replace(/\\/$/, '') + '/api/n8n/automation-event' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "=sha256={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $('Send Notification (Mock Log)').item.json.rawBody }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000009",
+      "name": "Write Back to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1840,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, idempotencyKey: $('Send Notification (Mock Log)').item.json.idempotencyKey }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000010",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2080,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Compute HMAC (Raw Body)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute HMAC (Raw Body)": {
+      "main": [
+        [
+          {
+            "node": "Verify Signature & Freshness",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Signature & Freshness": {
+      "main": [
+        [
+          {
+            "node": "Signature Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature Valid?": {
+      "main": [
+        [
+          {
+            "node": "Send Notification (Mock Log)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401 Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Notification (Mock Log)": {
+      "main": [
+        [
+          {
+            "node": "Sign Callback (HMAC)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Callback (HMAC)": {
+      "main": [
+        [
+          {
+            "node": "Write Back to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Back to Convex": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "pinData": {},
+  "tags": [
+    {
+      "name": "lendloop"
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+{
+  "name": "LendLoop - Error Workflow",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "c3000001-0000-4000-8000-000000000001",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const convexHttpBaseUrl = 'https://YOUR-DEPLOYMENT.convex.site';\nconst workflowName = String($json.workflow?.name || 'unknown-workflow').slice(0, 80);\nconst executionId = String($json.execution?.id || Date.now());\nconst failedNode = String($json.execution?.lastNodeExecuted || 'unknown').slice(0, 80);\n\n// Strip accidental tokens/secrets from error strings before logging or storing\nconst rawError = String($json.execution?.error?.message || 'Execution failed');\nconst sanitizedError = rawError\n  .replace(/(sha256=)[0-9a-f]{16,}/gi, '$1[REDACTED]')\n  .replace(/(bearer\\s+)[a-z0-9._-]+/gi, '$1[REDACTED]')\n  .slice(0, 240);\n\nconst alert = {\n  workflowName,\n  executionId,\n  failedNode,\n  errorMessage: sanitizedError,\n  timestamp: new Date().toISOString()\n};\nconsole.error('[LendLoop Workflow Error]', JSON.stringify(alert));\n\nconst payload = {\n  issuedAt: alert.timestamp,\n  idempotencyKey: `workflow_error:${executionId}`,\n  workflowName,\n  failedNode,\n  errorMessage: sanitizedError\n};\n\nreturn [{\n  json: {\n    convexHttpBaseUrl,\n    rawBody: JSON.stringify(payload),\n    alert\n  }\n}];"
+      },
+      "id": "c3000001-0000-4000-8000-000000000002",
+      "name": "Sanitize & Log Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "binaryData": false,
+        "type": "SHA256",
+        "value": "={{ $json.rawBody }}",
+        "dataPropertyName": "signature",
+        "encoding": "hex"
+      },
+      "id": "c3000001-0000-4000-8000-000000000003",
+      "name": "Sign Error Payload (HMAC)",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ],
+      "credentials": {
+        "crypto": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "LendLoop HMAC"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Sanitize & Log Error').item.json.convexHttpBaseUrl.replace(/\\/$/, '') + '/api/n8n/errors' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "=sha256={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $('Sanitize & Log Error').item.json.rawBody }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "c3000001-0000-4000-8000-000000000004",
+      "name": "Report Error to Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sanitize & Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitize & Log Error": {
+      "main": [
+        [
+          {
+            "node": "Sign Error Payload (HMAC)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Error Payload (HMAC)": {
+      "main": [
+        [
+          {
+            "node": "Report Error to Convex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "pinData": {},
+  "tags": [
+    {
+      "name": "lendloop"
+    }
+  ]
+}
