@@ -3,24 +3,28 @@
 import { ClerkProvider, useAuth } from "@clerk/nextjs";
 import { ConvexReactClient } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
-import { ReactNode, useMemo } from "react";
+import { ReactNode } from "react";
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
 const clerkPublishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+
+function createConvexClient(): ConvexReactClient | null {
+  if (!convexUrl || convexUrl.includes("YOUR-DEPLOYMENT")) return null;
+  try {
+    return new ConvexReactClient(convexUrl);
+  } catch {
+    return null;
+  }
+}
+
+const convexClient = createConvexClient();
 
 export default function ConvexClientProvider({
   children,
 }: {
   children: ReactNode;
 }) {
-  const client = useMemo(() => {
-    if (!convexUrl || convexUrl.includes("YOUR-DEPLOYMENT")) return null;
-    try {
-      return new ConvexReactClient(convexUrl);
-    } catch {
-      return null;
-    }
-  }, []);
+  const client = convexClient;
 
   const hasValidClerkKey =
     Boolean(clerkPublishableKey) &&
