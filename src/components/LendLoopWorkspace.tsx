@@ -47,11 +47,16 @@ export function LendLoopWorkspace() {
   const [synced, setSynced] = useState(false);
 
   useEffect(() => {
-    if (!isAuthenticated || syncedRef.current) return;
+    if (!isAuthenticated) {
+      syncedRef.current = false;
+      return;
+    }
+    if (syncedRef.current) return;
     syncedRef.current = true;
     void syncCurrentUser()
       .then(() => {
         setSynced(true);
+        setSyncError(null);
       })
       .catch((err) => {
         syncedRef.current = false;
@@ -59,7 +64,8 @@ export function LendLoopWorkspace() {
       });
   }, [isAuthenticated, syncCurrentUser]);
 
-  const me = useQuery(api.users.getMe, synced ? {} : "skip");
+  const isSynced = isAuthenticated && synced;
+  const me = useQuery(api.users.getMe, isSynced ? {} : "skip");
   const [activeTab, setActiveTab] = useState<TabId>("all-tools");
   const [categoryFilter, setCategoryFilter] = useState<ToolCategory | "all">(
     "all"
@@ -81,7 +87,9 @@ export function LendLoopWorkspace() {
     ownerName: string;
   } | null>(null);
 
-  const ready = synced && me !== undefined && me !== null;
+  const ready = isSynced && me !== undefined && me !== null;
+  const currentTab: TabId =
+    activeTab === "admin" && me?.role !== "admin" ? "all-tools" : activeTab;
 
   const allTools = useQuery(
     api.tools.listAllTools,
@@ -240,7 +248,7 @@ export function LendLoopWorkspace() {
       <div className="mt-7 border-b border-[#e7e5df]">
         <div className="-mb-px flex gap-6 overflow-x-auto">
           {tabs.map((tab) => {
-            const isActive = activeTab === tab.id;
+            const isActive = currentTab === tab.id;
             return (
               <button
                 key={tab.id}
@@ -272,7 +280,7 @@ export function LendLoopWorkspace() {
 
       {/* Tab content */}
       <div className="mt-6">
-        {activeTab === "all-tools" && (
+        {currentTab === "all-tools" && (
           <div className="space-y-5">
             {/* Filters */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -397,7 +405,7 @@ export function LendLoopWorkspace() {
           </div>
         )}
 
-        {activeTab === "my-listings" && (
+        {currentTab === "my-listings" && (
           <div className="space-y-4">
             {myListings === undefined ? (
               <div className="h-32 animate-pulse rounded-2xl bg-white" />
@@ -487,7 +495,7 @@ export function LendLoopWorkspace() {
           </div>
         )}
 
-        {activeTab === "my-requests" && (
+        {currentTab === "my-requests" && (
           <div className="space-y-3">
             {myRequests === undefined ? (
               <div className="h-32 animate-pulse rounded-2xl bg-white" />
@@ -553,7 +561,7 @@ export function LendLoopWorkspace() {
           </div>
         )}
 
-        {activeTab === "incoming" && (
+        {currentTab === "incoming" && (
           <div className="space-y-3">
             {incomingRequests === undefined ? (
               <div className="h-32 animate-pulse rounded-2xl bg-white" />
@@ -654,7 +662,7 @@ export function LendLoopWorkspace() {
           </div>
         )}
 
-        {activeTab === "admin" && me?.role === "admin" && <AdminPanel />}
+        {currentTab === "admin" && me?.role === "admin" && <AdminPanel />}
       </div>
 
       {/* Modals */}
